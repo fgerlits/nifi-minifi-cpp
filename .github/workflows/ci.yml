@@ -100,9 +100,6 @@ jobs:
           key: ${{ runner.os }}-2022-sccache-${{ hashFiles('**/CMakeLists.txt') }}
           restore-keys: |
             ${{ runner.os }}-2022-sccache-
-      - name: Start the Windows Installer service
-        run: Start-Service msiserver
-        shell: powershell
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
@@ -146,6 +143,26 @@ jobs:
         run: ctest --timeout 300 --parallel %NUMBER_OF_PROCESSORS% -C Release --output-on-failure -LE performance
         shell: cmd
         working-directory: ./build
+      - name: Windows Installer diagnostics
+        if: failure()
+        shell: powershell
+        run: |
+          sc.exe qc msiserver
+          sc.exe queryex msiserver
+          Get-Service msiserver | Format-List *
+          $since = (Get-Date).AddHours(-2)
+          Write-Output "=== System log: Service Control Manager"
+          Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'; StartTime=$since} -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'Windows Installer|msiserver' -or $_.Id -in @(7000, 7009, 7011, 7022, 7023, 7031, 7034) } |
+            Select-Object TimeCreated, Id, LevelDisplayName, Message | Format-List
+          Write-Output "=== Application log: MsiInstaller / Windows Error Reporting / Application Error"
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='MsiInstaller','Windows Error Reporting','Application Error'} -MaxEvents 40 -ErrorAction SilentlyContinue |
+            Select-Object TimeCreated, Id, ProviderName, LevelDisplayName, Message | Format-List
+          Write-Output "=== Disk and memory"
+          Get-PSDrive C,D
+          Get-CimInstance Win32_OperatingSystem | Format-List FreePhysicalMemory, TotalVisibleMemorySize, FreeVirtualMemory, TotalVirtualMemorySize
+          Write-Output "=== Top processes by working set"
+          Get-Process | Sort-Object WS -Descending | Select-Object -First 15 Name, Id, WS, CPU | Format-Table -AutoSize
       - name: Upload artifact
         if: failure()
         uses: actions/upload-artifact@v7
